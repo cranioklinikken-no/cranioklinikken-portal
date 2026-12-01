@@ -513,7 +513,12 @@ function viewLogin() {
   const L = state.login;
   document.title = `Logg inn · ${CLINIC.name}`;
   let form;
-  if (L.step === 'email') {
+  if (L.step === 'finish') {
+    form = h('form', { onSubmit: finishLogin },
+      h('h1', null, 'Velkommen inn'),
+      h('p', null, 'Trykk på knappen for å fullføre innloggingen.'),
+      h('button', { class: 'btn', type: 'submit', disabled: L.busy, autofocus: true }, L.busy ? 'Logger inn …' : 'Fullfør innlogging'));
+  } else if (L.step === 'email') {
     form = h('form', { onSubmit: sendLink },
       h('h1', null, 'Logg inn'),
       h('p', null, 'Skriv inn e-postadressen din, så sender vi deg en innloggingslenke. Ingen passord å huske.'),
@@ -523,8 +528,8 @@ function viewLogin() {
   } else {
     form = h('form', { onSubmit: verifyCode },
       h('h1', null, 'Sjekk e-posten'),
-      h('p', null, 'Vi har sendt en lenke til ', h('strong', null, L.email), '. Åpne den på denne enheten for å logge inn.'),
-      h('p', null, 'Står det en kode i e-posten? Skriv den inn her:'),
+      h('p', null, 'Vi har sendt en lenke til ', h('strong', null, L.email), '. Åpne den og trykk «Fullfør innlogging».'),
+      h('p', null, 'Eller skriv inn koden fra e-posten her:'),
       h('div', { class: 'field' }, h('label', { for: 'code' }, 'Kode fra e-posten'),
         h('input', { class: 'input', id: 'code', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]{6,8}', placeholder: '123456' })),
       h('button', { class: 'btn', type: 'submit', disabled: L.busy }, 'Logg inn med kode'),
@@ -558,6 +563,17 @@ async function verifyCode(e) {
   if (error) { toast('Koden stemmer ikke eller er utløpt'); render(); }
 }
 
+// The shared Supabase email template links to <portal>/#token_hash=…&type=email.
+// We only use the token when the person clicks, so e-mail link scanners can't spend it.
+async function finishLogin(e) {
+  e.preventDefault();
+  state.login.busy = true; render();
+  const { error } = await sb.auth.verifyOtp({ token_hash: state.login.tokenHash, type: state.login.tokenType || 'email' });
+  state.login = { step: 'email', email: '', busy: false };
+  history.replaceState(null, '', location.pathname + '#/');
+  if (error) { toast('Lenken er brukt eller utløpt. Be om en ny.'); render(); }
+}
+
 function viewNoAccess() {
   document.title = `Ingen tilgang · ${CLINIC.name}`;
   return h('div', { class: 'splash' },
@@ -587,8 +603,14 @@ sb.auth.onAuthStateChange((_event, session) => {
   } else if (!uid) { lastUser = null; render(); }
 });
 
-// Clean the token from the address bar after a magic-link login.
-if (location.hash.includes('access_token') || location.search.includes('code=')) {
-  setTimeout(() => history.replaceState(null, '', location.pathname + '#/'), 500);
+// Magic-link arrival: keep the token until the person clicks "Fullfør innlogging".
+{
+  const params = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+  const tokenHash = params.get('token_hash');
+  if (tokenHash) {
+    state.login = { step: 'finish', email: '', busy: false, tokenHash, tokenType: params.get('type') || 'email' };
+  } else if (location.hash.includes('access_token') || location.search.includes('code=')) {
+    setTimeout(() => history.replaceState(null, '', location.pathname + '#/'), 500);
+  }
 }
 render();
