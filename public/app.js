@@ -679,7 +679,9 @@ function viewLogin() {
     form = h('form', { onSubmit: verifyCode },
       h('h1', null, 'Sjekk e-posten'),
       h('p', null, 'Vi har sendt en lenke til ', h('strong', null, L.email), '. Åpne den og trykk «Fullfør innlogging».'),
-      h('p', null, 'Eller skriv inn koden fra e-posten her:'),
+      h('p', null, matchMedia('(display-mode: standalone)').matches || navigator.standalone
+        ? 'Bruker du appen? Skriv inn koden fra e-posten her i stedet for å trykke på lenken, så blir appen logget inn:'
+        : 'Eller skriv inn koden fra e-posten her:'),
       h('div', { class: 'field' }, h('label', { for: 'code' }, 'Kode fra e-posten'),
         h('input', { class: 'input', id: 'code', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]{6,8}', placeholder: '123456' })),
       h('button', { class: 'btn', type: 'submit', disabled: L.busy }, 'Logg inn med kode'),
