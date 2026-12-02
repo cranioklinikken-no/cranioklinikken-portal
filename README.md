@@ -6,7 +6,7 @@ møter, dokumentlenker, oppslagstavle, terapeutliste og lenke til romkalenderen
 
 ## Teknikk
 
-- **Netlify**: statisk side, ingen byggesteg (`publish = "."`).
+- **Netlify**: statisk side i `public/` + én Netlify-funksjon, ingen byggesteg.
 - **Supabase** (prosjekt `tjzxtgslprmxmrvvegpu`): innlogging med e-postlenke/kode og databasen.
   Tabellene heter `cranio_*` og ligger side om side med andre apper i samme prosjekt.
 - Tilgang styres av tabellen `cranio_members`. Bare aktive medlemmer kan lese noe;
@@ -16,11 +16,16 @@ møter, dokumentlenker, oppslagstavle, terapeutliste og lenke til romkalenderen
 
 | Fil | Innhold |
 |---|---|
-| `index.html` | Skall som laster appen |
-| `app.js` | All logikk: innlogging, sider, skjemaer |
-| `styles.css` | Utseende (bronse/gull, Cormorant Garamond + Inter) |
-| `config.js` | Supabase-adresse og offentlig nøkkel, klinikkens navn |
+| `public/index.html` | Skall som laster appen |
+| `public/app.js` | All logikk: innlogging, sider, skjemaer |
+| `public/styles.css` | Utseende (bronse/gull, Cormorant Garamond + Inter) |
+| `public/config.js` | Supabase-adresse og offentlig nøkkel, klinikkens navn |
+| `public/sw.js`, `public/manifest.webmanifest`, `public/icons/` | App på hjemskjermen |
+| `netlify/functions/rooms-today.mjs` | «Rom i dag»: sjekker medlemskap, henter fra romkalenderen |
 | `netlify.toml` | Sikkerhetshoder (CSP m.m.) og noindex |
+
+«Rom i dag» bruker miljøvariabelen `PORTAL_FEED_TOKEN`, som må være lik i Netlify for
+både `cranioklinikken-portal` og `cranioklinikken-romkalender`.
 
 ## Engangsoppsett i Supabase
 

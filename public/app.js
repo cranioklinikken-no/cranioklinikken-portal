@@ -10,8 +10,11 @@ const state = {
   session: null,
   me: null,          // row from cranio_members
   checked: false,    // membership checked
-  data: { info: [], links: [], meetings: [], posts: [], members: [], settings: {} },
+  data: { info: [], links: [], meetings: [], posts: [], members: [], settings: {}, reads: [], howto: [], contacts: [] },
+  rooms: { status: 'idle', items: [], date: null },
   revealed: new Set(),
+  justRead: new Set(),
+  installPrompt: null,
   editing: null,     // id of row being edited
   open: new Set(),   // open "add" forms
   login: { step: 'email', email: '', busy: false },
@@ -92,18 +95,21 @@ function toLocalInput(iso) {
 /* ---------- data ---------- */
 async function loadAll() {
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
-  const [info, links, meetings, posts, members, settings] = await Promise.all([
+  const [info, links, meetings, posts, members, settings, reads, howto, contacts] = await Promise.all([
     sb.from('cranio_info').select('*').order('sort').order('label'),
     sb.from('cranio_links').select('*').order('sort').order('title'),
     sb.from('cranio_meetings').select('*').gte('starts_at', since).order('starts_at'),
     sb.from('cranio_posts').select('*').order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(60),
     sb.from('cranio_members').select('*').order('name'),
     sb.from('cranio_settings').select('*'),
+    sb.from('cranio_post_reads').select('post_id,email'),
+    sb.from('cranio_howto').select('*').order('urgent', { ascending: false }).order('sort'),
+    sb.from('cranio_contacts').select('*').order('emergency', { ascending: false }).order('sort'),
   ]);
-  for (const r of [info, links, meetings, posts, members, settings]) if (r.error) throw r.error;
+  for (const r of [info, links, meetings, posts, members, settings, reads, howto, contacts]) if (r.error) throw r.error;
   state.data = {
     info: info.data, links: links.data, meetings: meetings.data, posts: posts.data,
-    members: members.data,
+    members: members.data, reads: reads.data, howto: howto.data, contacts: contacts.data,
     settings: Object.fromEntries(settings.data.map((s) => [s.key, s.value])),
   };
 }
@@ -114,7 +120,27 @@ async function checkMembership() {
   if (error && error.code !== 'PGRST116') console.warn(error);
   state.me = data || null;
   state.checked = true;
-  if (state.me) await loadAll();
+  if (state.me) { await loadAll(); loadRooms(); }
+}
+
+async function loadRooms() {
+  state.rooms = { ...state.rooms, status: 'loading' };
+  try {
+    const { data } = await sb.auth.getSession();
+    const res = await fetch('/api/rom-i-dag', { headers: { Authorization: 'Bearer ' + data.session.access_token } });
+    const body = await res.json();
+    state.rooms = res.ok ? { status: 'ok', items: body.items, date: body.date } : { status: 'error', items: [], message: body.error };
+  } catch { state.rooms = { status: 'error', items: [] }; }
+  render();
+}
+
+const isRead = (p) => state.data.reads.some((r) => r.post_id === p.id && r.email === state.me.email);
+const unreadPosts = () => state.data.posts.filter((p) => !isRead(p) && p.author_email !== state.me.email);
+async function markPostsRead() {
+  const rows = unreadPosts().map((p) => ({ post_id: p.id, email: state.me.email }));
+  if (!rows.length) return;
+  const { error } = await sb.from('cranio_post_reads').upsert(rows, { onConflict: 'post_id,email', ignoreDuplicates: true });
+  if (!error) state.data.reads.push(...rows);
 }
 
 async function mutate(promise, okMsg) {
@@ -139,7 +165,7 @@ const ROUTES = [
 ];
 const MOBILE = ['/', '/kalender', '/info', '/oppslag', '/dokumenter'];
 const currentPath = () => (location.hash.replace(/^#/, '') || '/');
-window.addEventListener('hashchange', () => { state.editing = null; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { state.editing = null; state.justRead.clear(); render(); window.scrollTo(0, 0); });
 
 /* ---------- render ---------- */
 function render() {
@@ -158,7 +184,9 @@ function viewShell() {
   const routes = ROUTES.filter((r) => !r.admin || admin);
   const route = routes.find((r) => r.path === path) || routes[0];
   document.title = `${route.label} · ${CLINIC.name}`;
-  const navLink = (r) => h('a', { href: '#' + r.path, 'aria-current': r === route ? 'page' : null }, icon(r.icon), r.label);
+  const unread = route.path === '/oppslag' ? 0 : unreadPosts().length;
+  const badge = (r) => r.path === '/oppslag' && unread ? h('span', { class: 'badge', 'aria-label': unread + ' uleste' }, String(unread)) : null;
+  const navLink = (r) => h('a', { href: '#' + r.path, 'aria-current': r === route ? 'page' : null }, icon(r.icon), r.label, badge(r));
 
   return h('div', { class: 'shell' },
     h('aside', { class: 'side' },
@@ -177,7 +205,7 @@ function viewShell() {
     ),
     h('nav', { class: 'tabbar', 'aria-label': 'Meny' },
       routes.filter((r) => MOBILE.includes(r.path)).map((r) =>
-        h('a', { href: '#' + r.path, 'aria-current': r === route ? 'page' : null }, icon(r.icon), r.path === '/info' ? 'Info' : r.label))),
+        h('a', { href: '#' + r.path, 'aria-current': r === route ? 'page' : null }, h('span', { class: 'tab-ico' }, icon(r.icon), badge(r)), r.path === '/info' ? 'Info' : r.label))),
   );
 }
 
@@ -243,7 +271,7 @@ function secretBlock(item, big = true) {
   const masked = '• '.repeat(Math.min(Math.max(item.value.length, 4), 6)).trim();
   return h('div', { class: 'secret' },
     h('div', { style: 'min-width:0' },
-      h('div', { class: 'k' }, item.label, item.note ? ' · ' + item.note : ''),
+      h('div', { class: 'k' }, item.label, item.note ? ' · ' + item.note : '', item.is_secret && item.updated_at ? ' · endret ' + fShort.format(new Date(item.updated_at)) : ''),
       h('div', { class: 'v' + (big && item.value.length <= 10 ? '' : ' small') }, shown ? item.value : masked)),
     h('div', { class: 'actions' },
       item.is_secret ? h('button', { type: 'button', class: 'btn ghost small', onClick: () => { state.revealed.has(item.id) ? state.revealed.delete(item.id) : state.revealed.add(item.id); render(); } }, shown ? 'Skjul' : 'Vis') : null,
@@ -282,11 +310,79 @@ function linkRow(l, admin) {
 function postCard(p) {
   const mine = p.author_email === state.me.email;
   const canDelete = mine || state.me.is_admin;
+  const isNew = !mine && (!isRead(p) || state.justRead.has(p.id));
+  let readInfo = null;
+  if (mine || state.me.is_admin) {
+    const team = state.data.members.filter((m) => m.active && m.email !== p.author_email);
+    const readers = team.filter((m) => state.data.reads.some((r) => r.post_id === p.id && r.email === m.email));
+    readInfo = h('span', { class: 'read-info', title: readers.length ? 'Lest av: ' + readers.map((m) => m.name).join(', ') : 'Ingen har lest ennå' },
+      `Lest av ${readers.length} av ${team.length}`);
+  }
   return h('article', { class: 'post' + (p.pinned ? ' pinned' : '') },
-    h('div', { class: 't' }, p.title,p.pinned ? h('span', { class: 'pill', style: 'margin-left:8px' }, 'Festet') : null),
+    h('div', { class: 't' }, p.title,
+      isNew ? h('span', { class: 'pill new' }, 'Ny') : null,
+      p.pinned ? h('span', { class: 'pill' }, 'Festet') : null),
     p.body ? h('div', { class: 'b' }, p.body) : null,
-    h('div', { class: 'by' }, h('span', null, (p.author_name || p.author_email) + ' · ' + fShort.format(new Date(p.created_at))),
+    h('div', { class: 'by' }, h('span', null, (p.author_name || p.author_email) + ' · ' + fShort.format(new Date(p.created_at)), readInfo ? ' · ' : null, readInfo),
       canDelete ? confirmDelete(() => mutate(sb.from('cranio_posts').delete().eq('id', p.id), 'Oppslaget er slettet')) : null));
+}
+
+const hhmm = (local) => String(local || '').slice(11, 16);
+function roomTodayCard() {
+  const room = romkalender();
+  const roomHref = room && safeHref(room.url);
+  const R = state.rooms;
+  const nowLocal = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'medium' }).format(new Date()).replace(' ', 'T');
+  const entry = (it) => {
+    const now = it.start <= nowLocal && nowLocal < it.end;
+    return h('li', { class: 'slot' + (now ? ' now' : '') },
+      h('span', { class: 'slot-time' }, hhmm(it.start) + '–' + hhmm(it.end)),
+      h('span', { class: 'slot-name' }, it.name), now ? h('span', { class: 'pill now' }, 'Nå') : null);
+  };
+  const column = (key, label) => {
+    const list = R.items.filter((it) => it.room === key);
+    return h('div', { class: 'room-col' }, h('h3', null, label),
+      list.length ? h('ul', null, list.map(entry)) : h('p', { class: 'free' }, 'Ledig hele dagen'));
+  };
+  const unplaced = R.items.filter((it) => !it.room);
+  let body;
+  if (R.status === 'loading' || R.status === 'idle') body = h('p', { class: 'muted' }, 'Henter dagens rom …');
+  else if (R.status === 'error') body = h('p', { class: 'muted' }, R.message || 'Romoversikten er ikke tilgjengelig akkurat nå.', ' ',
+    h('button', { type: 'button', class: 'linkish', onClick: loadRooms }, 'Prøv igjen'));
+  else body = [h('div', { class: 'room-cols' }, column('maxilla', 'Maxilla'), column('mandibula', 'Mandibula')),
+    unplaced.length ? h('p', { class: 'muted', style: 'margin:0' }, 'Uten rom: ', unplaced.map((it) => `${it.name} ${hhmm(it.start)}–${hhmm(it.end)}`).join(' · ')) : null];
+  return h('section', { class: 'card room-card', 'aria-labelledby': 'c-room' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'c-room' }, 'Rom i dag'), icon('room')),
+    body,
+    roomHref ? h('a', { class: 'btn ghost', href: roomHref, target: '_blank', rel: 'noopener' }, 'Book eller endre i romkalenderen') : null);
+}
+
+function helpCard() {
+  const urgent = state.data.contacts.filter((c) => c.emergency);
+  const howto = state.data.howto.slice(0, 5);
+  return h('section', { class: 'card', 'aria-labelledby': 'c-help' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'c-help' }, 'Hva gjør jeg hvis …'), h('a', { href: '#/info' }, 'Alt →')),
+    urgent.length ? h('div', { class: 'sos' }, urgent.map((c) =>
+      h('a', { class: 'sos-btn', href: 'tel:' + (c.phone || '').replace(/\s/g, '') }, h('strong', null, c.phone), h('span', null, c.name)))) : null,
+    howto.length ? h('div', { class: 'rows' }, howto.map((x) =>
+      h('a', { class: 'row', href: '#/info' }, h('span', { class: 'row-title' }, x.title), x.urgent ? h('span', { class: 'pill urgent' }, 'Akutt') : h('span', { class: 'row-meta' }, '→')))) : null);
+}
+
+function installCard() {
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('cranio-install-dismissed') === '1'; } catch {}
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (dismissed || standalone || !matchMedia('(max-width: 900px)').matches) return null;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const close = () => { try { localStorage.setItem('cranio-install-dismissed', '1'); } catch {} render(); };
+  return h('section', { class: 'card install-card' },
+    h('div', { class: 'card-head' }, h('h2', null, 'Legg portalen på hjemskjermen'),
+      h('button', { type: 'button', class: 'btn quiet small', 'aria-label': 'Skjul', onClick: close }, '✕')),
+    state.installPrompt
+      ? h('button', { type: 'button', class: 'btn', onClick: async () => { state.installPrompt.prompt(); await state.installPrompt.userChoice; state.installPrompt = null; close(); } }, 'Installer som app')
+      : h('p', { style: 'margin:0' }, ios
+        ? 'Trykk på Del-ikonet nederst i Safari, og velg «Legg til på Hjem-skjerm». Da åpner portalen seg som en app, og dørkoden er to trykk unna.'
+        : 'Åpne nettleserens meny (⋮) og velg «Installer app» eller «Legg til på startskjermen».'));
 }
 
 function personCard(m) {
@@ -312,12 +408,10 @@ function viewOverview() {
   const rest = info.filter((i) => i !== primary).slice(0, 4);
   const next = upcoming().slice(0, 3);
   const docs = links.filter((l) => l.section !== 'Rom').slice(0, 5);
-  const room = romkalender();
-  const roomHref = room && safeHref(room.url);
-
   return h('div', { style: 'display:contents' },
     h('header', { class: 'page-head' },
       h('div', null, h('div', { class: 'eyebrow' }, cap(fDay.format(new Date()))), h('h1', null, `${greeting()}, ${firstName(state.me.name)}`))),
+    installCard(),
     h('div', { class: 'grid' },
       h('section', { class: 'card', 'aria-labelledby': 'c-info' },
         h('div', { class: 'card-head' }, h('h2', { id: 'c-info' }, 'Praktisk info'), h('span', { class: 'pill' }, 'Kun for teamet')),
@@ -330,11 +424,9 @@ function viewOverview() {
         })) : null,
         h('a', { href: '#/info', style: 'font-size:13.5px' }, 'All praktisk info →')),
 
-      h('section', { class: 'card room-card', 'aria-labelledby': 'c-room' },
-        h('div', { class: 'card-head' }, h('h2', { id: 'c-room' }, 'Rom og arbeidstid'), icon('room')),
-        h('p', null, 'Book deg inn i rommene og se hvem som jobber når.'),
-        h('div', { class: 'rooms' }, h('span', { class: 'room' }, 'Maxilla'), h('span', { class: 'room' }, 'Mandibula')),
-        roomHref ? h('a', { class: 'btn ghost', href: roomHref, target: '_blank', rel: 'noopener' }, 'Åpne romkalenderen') : null),
+      roomTodayCard(),
+
+      helpCard(),
 
       h('section', { class: 'card', 'aria-labelledby': 'c-meet' },
         h('div', { class: 'card-head' }, h('h2', { id: 'c-meet' }, 'Kommende møter'), h('a', { href: '#/kalender' }, 'Alle møter →')),
@@ -369,7 +461,7 @@ function viewInfo() {
   const clean = (v) => ({ ...v, note: v.note || null, sort: Number(v.sort) || 100, updated_at: new Date().toISOString() });
 
   return h('div', { style: 'display:contents' },
-    pageHead('Praktisk info', 'Koder, nettverk og rutiner for bygget. Synlig bare for innloggede i teamet.',
+    pageHead('Praktisk info', 'Koder, rutiner og hva du gjør når noe uventet skjer. Synlig bare for innloggede i teamet.',
       admin ? addToggle('info', '+ Legg til') : null),
     admin && state.open.has('info') ? buildForm(fields, { is_secret: true, sort: 100 },
       (v) => mutate(sb.from('cranio_info').insert(clean(v)), 'Lagt til').then((ok) => { if (ok) { state.open.delete('info'); render(); } return ok; }),
@@ -381,7 +473,62 @@ function viewInfo() {
           admin ? h('div', { style: 'display:flex;justify-content:flex-end;gap:4px' },
             h('button', { type: 'button', class: 'btn quiet small', onClick: () => { state.editing = i.id; render(); } }, 'Endre'),
             confirmDelete(() => mutate(sb.from('cranio_info').delete().eq('id', i.id), 'Slettet'))) : null))
-        : h('div', { class: 'empty' }, 'Ingen info lagt inn ennå')));
+        : h('div', { class: 'empty' }, 'Ingen info lagt inn ennå')),
+    howtoSection(admin),
+    contactsSection(admin));
+}
+
+function adminRowTools(key, onDelete) {
+  return h('div', { class: 'row-tools' },
+    h('button', { type: 'button', class: 'btn quiet small', onClick: () => { state.editing = key; render(); } }, 'Endre'),
+    confirmDelete(onDelete));
+}
+
+function howtoSection(admin) {
+  const fields = [
+    { name: 'title', label: 'Hva skjer?', required: true, placeholder: 'En klient blir uvel', full: true },
+    { name: 'body', label: 'Hva gjør du? (én linje per steg)', type: 'textarea', full: true },
+    { name: 'sort', label: 'Rekkefølge', type: 'number', inputmode: 'numeric' },
+    { name: 'urgent', label: 'Akutt (vises øverst, i rødt)', type: 'checkbox' },
+  ];
+  const clean = (v) => ({ ...v, sort: Number(v.sort) || 100, updated_at: new Date().toISOString() });
+  return h('section', { class: 'card', 'aria-labelledby': 'c-howto' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'c-howto' }, 'Hva gjør jeg hvis …'), admin ? addToggle('howto', '+ Legg til') : null),
+    admin && state.open.has('howto') ? buildForm(fields, { sort: 100 },
+      (v) => mutate(sb.from('cranio_howto').insert(clean(v)), 'Lagt til').then((ok) => { if (ok) { state.open.delete('howto'); render(); } return ok; }),
+      () => { state.open.delete('howto'); render(); }) : null,
+    state.data.howto.length ? state.data.howto.map((x) => state.editing === 'howto-' + x.id
+      ? buildForm(fields, x, (v) => mutate(sb.from('cranio_howto').update(clean(v)).eq('id', x.id), 'Oppdatert'), () => { state.editing = null; render(); })
+      : h('details', { class: 'howto' + (x.urgent ? ' urgent' : '') },
+          h('summary', null, h('span', null, x.title), x.urgent ? h('span', { class: 'pill urgent' }, 'Akutt') : null),
+          h('div', { class: 'howto-body' }, x.body),
+          admin ? adminRowTools('howto-' + x.id, () => mutate(sb.from('cranio_howto').delete().eq('id', x.id), 'Slettet')) : null))
+      : h('div', { class: 'empty' }, 'Ingen rutiner lagt inn ennå'));
+}
+
+function contactsSection(admin) {
+  const fields = [
+    { name: 'name', label: 'Navn', required: true },
+    { name: 'role', label: 'Hva de hjelper med' },
+    { name: 'phone', label: 'Telefon', type: 'tel' },
+    { name: 'email', label: 'E-post', type: 'email' },
+    { name: 'sort', label: 'Rekkefølge', type: 'number', inputmode: 'numeric' },
+    { name: 'emergency', label: 'Nødnummer (vises på oversikten)', type: 'checkbox' },
+  ];
+  const clean = (v) => ({ ...v, role: v.role || null, phone: v.phone || null, email: v.email || null, sort: Number(v.sort) || 100 });
+  return h('section', { class: 'card', 'aria-labelledby': 'c-contacts' },
+    h('div', { class: 'card-head' }, h('h2', { id: 'c-contacts' }, 'Viktige telefonnumre'), admin ? addToggle('contact', '+ Legg til') : null),
+    admin && state.open.has('contact') ? buildForm(fields, { sort: 100 },
+      (v) => mutate(sb.from('cranio_contacts').insert(clean(v)), 'Lagt til').then((ok) => { if (ok) { state.open.delete('contact'); render(); } return ok; }),
+      () => { state.open.delete('contact'); render(); }) : null,
+    h('div', { class: 'rows' }, state.data.contacts.map((c) => state.editing === 'contact-' + c.id
+      ? buildForm(fields, c, (v) => mutate(sb.from('cranio_contacts').update(clean(v)).eq('id', c.id), 'Oppdatert'), () => { state.editing = null; render(); })
+      : h('div', { class: 'row' },
+          h('div', { style: 'min-width:0' }, h('div', { class: 'row-title' }, c.name), c.role ? h('div', { class: 'row-meta', style: 'white-space:normal' }, c.role) : null),
+          h('div', { class: 'end' },
+            c.phone ? h('a', { class: 'btn ghost small' + (c.emergency ? ' sos-small' : ''), href: 'tel:' + c.phone.replace(/\s/g, '') }, c.phone) : null,
+            c.email ? h('a', { class: 'btn quiet small', href: 'mailto:' + c.email }, 'E-post') : null,
+            admin ? adminRowTools('contact-' + c.id, () => mutate(sb.from('cranio_contacts').delete().eq('id', c.id), 'Slettet')) : null)))));
 }
 
 function viewMeetings() {
@@ -453,8 +600,10 @@ function viewPosts() {
     { name: 'body', label: 'Tekst', type: 'textarea', full: true },
     ...(state.me.is_admin ? [{ name: 'pinned', label: 'Fest øverst', type: 'checkbox', full: true }] : []),
   ];
+  const fresh = unreadPosts();
+  if (fresh.length) { fresh.forEach((p) => state.justRead.add(p.id)); markPostsRead(); }
   return h('div', { style: 'display:contents' },
-    pageHead('Oppslagstavle', 'Beskjeder til alle på klinikken: nye rutiner, ferie, vaskeliste, ting som er ødelagt.', addToggle('post', '+ Nytt oppslag')),
+    pageHead('Oppslagstavle', 'Beskjeder til alle på klinikken: nye rutiner, ferie, ting som er ødelagt eller tomt. Ikke skriv klientopplysninger her.', addToggle('post', '+ Nytt oppslag')),
     state.open.has('post') ? buildForm(fields, {},
       (v) => mutate(sb.from('cranio_posts').insert({ title: v.title, body: v.body, pinned: !!v.pinned, author_email: state.me.email, author_name: state.me.name }), 'Oppslaget er publisert')
         .then((ok) => { if (ok) { state.open.delete('post'); render(); } return ok; }),
@@ -614,3 +763,9 @@ sb.auth.onAuthStateChange((_event, session) => {
   }
 }
 render();
+
+/* ---------- app on the home screen ---------- */
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installPrompt = e; if (state.me) render(); });
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

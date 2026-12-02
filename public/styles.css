@@ -167,3 +167,48 @@ a.row:hover .row-title{color:var(--bronze)}
 #toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);background:var(--ink);color:#F5ECDD;padding:12px 18px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 @media (max-width:900px){#toast{bottom:96px}}
+
+/* Unread badge */
+.badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--gold);color:var(--night);font-size:11.5px;font-weight:700;display:inline-grid;place-items:center}
+.tab-ico{position:relative;display:inline-flex}
+.tab-ico .badge{position:absolute;top:-6px;right:-12px;margin:0;min-width:17px;height:17px;font-size:10.5px;padding:0 4px}
+.pill.new{background:var(--gold);color:var(--night);font-weight:600;margin-left:8px}
+.post .t .pill{margin-left:8px;vertical-align:2px}
+.pill.urgent{background:#F6E1DA;color:var(--danger);font-weight:600}
+.read-info{cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+.muted{color:var(--muted);font-size:14px;margin:0}
+
+/* Rom i dag */
+.room-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.room-col{background:rgba(255,255,255,.05);border:1px solid rgba(201,160,99,.3);border-radius:10px;padding:12px}
+.room-col h3{color:#F5ECDD;font-size:19px;margin-bottom:6px}
+.room-col ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.slot{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:14px;color:#EFE6D8}
+.slot-time{font-variant-numeric:tabular-nums;color:var(--night-muted);font-size:13px}
+.slot-name{font-weight:500}
+.slot.now .slot-name{color:#F5ECDD}
+.pill.now{background:var(--gold);color:var(--night);font-weight:600;padding:2px 7px}
+.room-col .free{margin:0;font-size:13.5px;color:var(--night-muted)}
+.room-card .muted{color:var(--night-muted)}
+.room-card .linkish{color:var(--gold)}
+@media (max-width:380px){.room-cols{grid-template-columns:1fr}}
+
+/* Hva gjør jeg hvis */
+.sos{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.sos-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58px;border-radius:10px;background:#F6E1DA;color:var(--danger);text-decoration:none;line-height:1.2;padding:6px}
+.sos-btn strong{font-size:20px;font-variant-numeric:tabular-nums}
+.sos-btn span{font-size:12px}
+.sos-btn:hover{background:#F0D2C8;color:var(--danger)}
+.btn.sos-small{color:var(--danger);border-color:#E3B9AC;background:#FBEFEA}
+details.howto{border:1px solid var(--line-2);border-radius:10px;background:var(--card)}
+details.howto.urgent{border-color:#E3B9AC}
+details.howto summary{display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer;padding:13px 16px;font-weight:600;min-height:48px;list-style:none}
+details.howto summary::-webkit-details-marker{display:none}
+details.howto summary > span:first-child{flex:1}
+details.howto summary::after{content:"+";color:var(--muted);font-weight:400;font-size:20px;width:16px;text-align:center}
+details.howto[open] summary::after{content:"–"}
+.howto-body{white-space:pre-line;padding:0 16px 14px;color:var(--ink-2);font-size:14.5px;line-height:1.6}
+.row-tools{display:flex;justify-content:flex-end;gap:4px;padding:0 10px 10px}
+.row .row-tools{padding:0}
+
+.install-card{border-color:var(--gold);background:#FFF9EE}
